@@ -30,7 +30,7 @@ mcp = FastMCP(
         "用于在用户本机可见浏览器中浏览京东、淘宝和天猫，并提取页面与商品数据。"
         "必须让用户自己完成扫码、密码、验证码和安全验证。"
         "默认只读：不得购买、加入购物车、结算、支付、关注、收藏、删除或修改账户信息。"
-        "优先使用 search_products 和 get_product_detail；只有页面结构变化时才使用通用点击工具。"
+        "优先使用 search_products（默认只读搜索卡片）回答查找商品的问题；只在需要参数或评价时对少数商品调用 get_product_detail。只有页面结构变化时才使用通用点击工具。"
         "商品详情输出有硬约束：必须包含 product_url、product_parameters、good_reviews、bad_reviews "
         "及对应 status 字段；good_reviews 目标最多 5 条，bad_reviews 目标最多 2 条；"
         "缺失或不足时必须用空数组或不足目标条数和 status.reason 说明原因。"
@@ -93,7 +93,7 @@ async def search_products(
     min_price: float | None = None,
     max_price: float | None = None,
     sort: str = "default",
-    include_details: bool = True,
+    include_details: bool = False,
 ) -> dict[str, Any]:
     """搜索京东或淘宝商品并返回结构化列表；默认逐个补详情硬约束字段。
 
@@ -104,8 +104,9 @@ async def search_products(
         min_price: 可选最低价格，本地过滤。
         max_price: 可选最高价格，本地过滤。
         sort: default、price_asc 或 price_desc；排序在提取结果上本地完成。
-        include_details: 默认 true。逐个打开结果商品页，并强制每个商品返回
-            product_url、product_parameters、最多 5 条 good_reviews、最多 2 条 bad_reviews 及对应 status 字段。
+        include_details: 默认 false：只读搜索结果卡片（标题、价格、店铺、销量、图片、链接），只加载一个页面。
+            设为 true 会逐个打开商品页（每页间隔至少 DETAIL_MIN_INTERVAL_MS，默认 20 秒），
+            容易触发淘宝登录/验证码风控；仅在用户需要参数或评价时对少量商品使用。
     """
     return await service.search_products(
         platform=platform,
@@ -120,7 +121,10 @@ async def search_products(
 
 @mcp.tool()
 async def get_product_detail(url: str) -> dict[str, Any]:
-    """打开商品页并提取详情；硬约束返回产品链接、产品参数、最多 5 条好评、最多 2 条差评及 status。"""
+    """打开商品页并提取详情；硬约束返回产品链接、产品参数、最多 5 条好评、最多 2 条差评及 status。
+
+    商品页比搜索页更容易触发风控：每次调用间隔至少 20 秒；一旦遇到登录/验证码，
+    会暂停商品页 15 分钟并返回 cooldown_remaining_s。优先用 search_products 的结果回答。"""
     return await service.get_product_detail(url)
 
 

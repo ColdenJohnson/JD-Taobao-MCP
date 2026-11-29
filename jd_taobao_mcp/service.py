@@ -2,6 +2,8 @@ from __future__ import annotations
 
 from dataclasses import replace
 import asyncio
+import random
+import time
 from typing import Any
 from urllib.parse import quote, quote_plus, urlparse
 
@@ -23,6 +25,9 @@ class ShoppingBrowserService:
         self.jd_browser = BrowserController(self._settings_for_platform("jd"))
         self.taobao_browser = BrowserController(self._settings_for_platform("taobao"))
         self.browser = self.taobao_browser
+        # Per-platform pacing for product pages, which trigger risk control far sooner than search.
+        self._last_detail_at: dict[str, float] = {}
+        self._blocked_until: dict[str, float] = {}
 
     async def search_products(
         self,
@@ -32,7 +37,7 @@ class ShoppingBrowserService:
         min_price: float | None = None,
         max_price: float | None = None,
         sort: str = "default",
-        include_details: bool = True,
+        include_details: bool = False,
     ) -> dict[str, Any]:
         platform = _validate_platform(platform)
         keyword = keyword.strip()
@@ -118,6 +123,35 @@ class ShoppingBrowserService:
 
     async def get_product_detail(self, url: str) -> dict[str, Any]:
         platform = platform_from_url(url)
+        blocked_for = self._blocked_until.get(platform, 0) - time.monotonic()
+        if blocked_for > 0:
+            return {
+                "success": False,
+                "platform": platform,
+                "product_url": url,
+                "requires_user_verification": True,
+                "cooldown_remaining_s": round(blocked_for),
+                "message": "A product page recently hit login/CAPTCHA risk control, so product "
+                "pages are paused to protect the account. Use search_products results meanwhile, "
+                "or finish any verification in the browser and retry later.",
+                **_empty_detail_contract_fields("risk_control_cooldown", product_url=url),
+            }
+        wait = (
+            self._last_detail_at.get(platform, 0)
+            + self.settings.detail_min_interval_ms / 1000
+            - time.monotonic()
+        )
+        if wait > 0:
+            await asyncio.sleep(wait + random.uniform(0, 5))
+        self._last_detail_at[platform] = time.monotonic()
+        detail = await self._get_product_detail(url, platform)
+        if detail.get("requires_user_verification") or detail.get("requires_user_login"):
+            self._blocked_until[platform] = (
+                time.monotonic() + self.settings.verification_cooldown_ms / 1000
+            )
+        return detail
+
+    async def _get_product_detail(self, url: str, platform: str) -> dict[str, Any]:
         browser = self._browser_for_platform(platform)
         # Passively record the JSON the product page itself loads (SKUs, stock, params).
         bodies: list[asyncio.Task] = []
@@ -232,7 +266,7 @@ class ShoppingBrowserService:
                         "requires_user_verification", product_url=str(url)
                     )
                 )
-                continue
+                break
 
             for key in (
                 "product_url",

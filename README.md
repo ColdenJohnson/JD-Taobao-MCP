@@ -220,6 +220,8 @@ codex mcp list
 | `SLOW_MO_MS` | `80` | Playwright 慢动作延迟 |
 | `MAX_PAGE_TEXT_CHARS` | `18000` | 页面文本摘要最大长度 |
 | `MAX_SEARCH_RESULTS` | `30` | 单次搜索最多返回数量 |
+| `DETAIL_MIN_INTERVAL_MS` | `20000` | 两次打开商品详情页的最短间隔（另加 0–5 秒随机）；商品页比搜索页更容易触发风控 |
+| `VERIFICATION_COOLDOWN_MS` | `900000` | 商品页遇到登录/验证码后，暂停打开商品页的时长 |
 | `ALLOW_STATE_CHANGING_ACTIONS` | `false` | 是否允许购买、加购、关注等状态变更动作；不建议开启 |
 | `PROXY` | 空 | 可选代理，例如 `http://127.0.0.1:7897` |
 

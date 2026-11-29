@@ -47,6 +47,8 @@ class Settings:
     max_search_results: int
     allow_state_changing_actions: bool
     proxy: str | None
+    detail_min_interval_ms: int
+    verification_cooldown_ms: int
 
     @classmethod
     def from_env(cls) -> "Settings":
@@ -97,6 +99,12 @@ class Settings:
                 "ALLOW_STATE_CHANGING_ACTIONS", False
             ),
             proxy=proxy,
+            detail_min_interval_ms=_env_int(
+                "DETAIL_MIN_INTERVAL_MS", 20_000, 0, 600_000
+            ),
+            verification_cooldown_ms=_env_int(
+                "VERIFICATION_COOLDOWN_MS", 900_000, 0, 7_200_000
+            ),
         )
 
 
