@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import re
 from typing import Any
+from urllib.parse import parse_qs, urlparse
 
 from playwright.async_api import Page
 
@@ -100,70 +101,105 @@ async def extract_jd_search(page: Page, max_results: int) -> list[dict[str, Any]
     return await _fallback_product_links(page, "jd", max_results)
 
 
+_TAOBAO_DETAIL_LINK = (
+    r"item\.taobao\.com/item\.htm|detail\.tmall\.com/item\.htm|new\.m\.taobao\.com/detail\.htm"
+    r"|item\.m\.taobao\.com/item\.htm|main\.m\.taobao\.com/detail/"
+)
+
+
 async def extract_taobao_search(page: Page, max_results: int) -> list[dict[str, Any]]:
     raw = await page.evaluate(
         r"""
-        (limit) => {
-          const links = [...document.querySelectorAll('a[href]')]
-            .filter((a) => /item\.taobao\.com\/item\.htm|detail\.tmall\.com\/item\.htm|new\.m\.taobao\.com\/detail\.htm|item\.m\.taobao\.com\/item\.htm/.test(a.href));
+        ({limit, pattern}) => {
+          const re = new RegExp(pattern);
+          const isDetail = (a) => re.test(a.href);
+          const idOf = (href) => { try { return new URL(href).searchParams.get('id') || href; } catch (_) { return href; } };
+          const links = [...document.querySelectorAll('a[href]')].filter(isDetail);
           const seen = new Set();
           const out = [];
           for (const link of links) {
-            if (seen.has(link.href)) continue;
-            seen.add(link.href);
-            const card = link.closest('[data-spm], [class*="Card"], [class*="card"], [class*="item"], li, article') || link.parentElement;
-            const text = (card?.innerText || link.innerText || '').trim();
+            const id = idOf(link.href);
+            if (seen.has(id)) continue;
+            seen.add(id);
+            // Widest ancestor that still holds only this product: the whole card incl. shop row.
+            let card = link;
+            while (card.parentElement && card.parentElement !== document.body) {
+              const ids = new Set([...card.parentElement.querySelectorAll('a[href]')].filter(isDetail).map(a => idOf(a.href)));
+              if (ids.size > 1) break;
+              card = card.parentElement;
+            }
+            const text = (card.innerText || link.innerText || '').trim();
             if (!text) continue;
-            const image = card?.querySelector('img') || link.querySelector('img');
+            const image = card.querySelector('img') || link.querySelector('img');
             out.push({
               url: link.href,
-              title: link.getAttribute('title') || link.innerText || image?.getAttribute('alt') || text.split('\n')[0] || '',
+              title: link.getAttribute('title') || (link.innerText || '').trim().split('\n')[0] || image?.getAttribute('alt') || '',
               card_text: text,
-              image: image?.getAttribute('data-src') || image?.getAttribute('data-ks-lazyload') || image?.src || ''
+              image: image?.getAttribute('data-src') || image?.getAttribute('data-ks-lazyload') || image?.getAttribute('src') || ''
             });
             if (out.length >= limit) break;
           }
           return out;
         }
         """,
-        max_results * 3,
+        {"limit": max_results * 3, "pattern": _TAOBAO_DETAIL_LINK},
     )
     items: list[dict[str, Any]] = []
     for item in raw:
-        card_text = compact_text(item.get("card_text"), 600)
+        lines = [line.strip() for line in str(item.get("card_text") or "").split("\n") if line.strip()]
+        card_text = compact_text(" ".join(lines), 600)
         title = compact_text(item.get("title"), 300)
         if not title or len(title) < 2:
             title = compact_text(card_text.split(" ¥")[0], 300)
-        url = normalize_url(page.url, item.get("url"))
+        url = canonical_taobao_item_url(normalize_url(page.url, item.get("url")))
         if not title or not url:
             continue
         price_text = _first_price_text(card_text)
+        sales = re.search(r"([0-9.]+万?\+?)\s*人(?:付款|收货|购买)", card_text)
         items.append(
             {
                 "platform": "taobao",
+                "item_id": parse_qs(urlparse(url).query).get("id", [""])[0],
                 "title": title,
                 "price": parse_price(price_text or card_text),
                 "price_text": price_text,
-                "shop": "",
-            "comment_text": "",
-            "url": url,
-            "product_url": url,
-            "image": normalize_url(page.url, item.get("image")),
-            "card_text": card_text,
-        }
+                "shop": _shop_from_card_lines(lines),
+                "sales_text": sales.group(0) if sales else "",
+                "comment_text": "",
+                "url": url,
+                "product_url": url,
+                "image": normalize_url(page.url, item.get("image")),
+                "card_text": card_text,
+            }
         )
     if items:
         return dedupe_dicts(items, "url")[:max_results]
     return await _fallback_product_links(page, "taobao", max_results)
 
 
-def _first_price_text(text: str) -> str:
-    if not text:
-        return ""
-    for token in text.split(" "):
-        if "¥" in token or "￥" in token:
-            return token[:80]
-    return ""
+def canonical_taobao_item_url(url: str | None) -> str | None:
+    """Reduce search links (which carry session id, address and GPS params) to item id only."""
+    if not url:
+        return url
+    item_id = parse_qs(urlparse(url).query).get("id", [""])[0]
+    if not item_id.isdigit():
+        return url
+    host = "detail.tmall.com" if "tmall.com" in (urlparse(url).hostname or "") else "item.taobao.com"
+    return f"https://{host}/item.htm?id={item_id}"
+
+
+_SHOP_SUFFIX_RE = re.compile(r"(旗舰店|专卖店|专营店|官方店|企业店|超市|店铺|小店|店)$")
+_CARD_NOISE = {"进店", "包邮", "优选店铺", "买过的店", "全球购", "公益宝贝", "24小时内发", "48小时内发"}
+
+
+def _shop_from_card_lines(lines: list[str]) -> str:
+    candidates = [line for line in lines if line not in _CARD_NOISE and "¥" not in line and "人付款" not in line]
+    for line in reversed(candidates):
+        if _SHOP_SUFFIX_RE.search(line) and len(line) <= 40:
+            return line
+    tail = [line for line in lines[-2:] if line not in _CARD_NOISE]
+    return tail[-1] if tail and len(tail[-1]) <= 40 else ""
+
 
 def _first_price_text(text: str) -> str:
     if not text:
@@ -183,7 +219,7 @@ async def _fallback_product_links(
     pattern = (
         "item.jd.com"
         if platform == "jd"
-        else "item.taobao.com|detail.tmall.com|new.m.taobao.com/detail.htm|item.m.taobao.com/item.htm"
+        else _TAOBAO_DETAIL_LINK
     )
     raw = await page.evaluate(
         """
@@ -205,6 +241,7 @@ async def _fallback_product_links(
         """,
         {"pattern": pattern, "limit": max_results},
     )
+    fix = canonical_taobao_item_url if platform == "taobao" else (lambda url: url)
     return [
         {
             "platform": platform,
@@ -213,8 +250,8 @@ async def _fallback_product_links(
             "price_text": "",
             "shop": "",
             "comment_text": "",
-            "url": normalize_url(page.url, item.get("url")),
-            "product_url": normalize_url(page.url, item.get("url")),
+            "url": fix(normalize_url(page.url, item.get("url"))),
+            "product_url": fix(normalize_url(page.url, item.get("url"))),
             "image": None,
             "card_text": compact_text(item.get("card_text"), 600),
         }

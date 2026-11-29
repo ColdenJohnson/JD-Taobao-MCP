@@ -131,7 +131,7 @@ class ShoppingBrowserService:
         if platform == "taobao":
             listen_page.on("response", on_response)
         try:
-            nav = await browser.navigate(url)
+            nav = {**await browser.navigate(url), "requested_url": url}
             async with browser.lock:
                 page = await browser.get_page()
                 return await self._finish_product_detail(page, platform, nav, bodies)
@@ -142,6 +142,18 @@ class ShoppingBrowserService:
     async def _finish_product_detail(
         self, page: Any, platform: str, nav: dict[str, Any], bodies: list[asyncio.Task]
     ) -> dict[str, Any]:
+        if _is_login_page(page.url):
+            return {
+                "success": False,
+                "platform": platform,
+                "url": page.url.split("?")[0],
+                "product_url": nav.get("requested_url", ""),
+                "requires_user_login": True,
+                "requires_user_verification": True,
+                "message": "Product page redirected to login (risk control). Log in manually in the "
+                "visible browser, wait a while, then retry; do not retry in a tight loop.",
+                **_empty_detail_contract_fields("requires_user_login"),
+            }
         body_text = ""
         if await page.locator("body").count():
             body_text = await page.locator("body").inner_text(timeout=5_000)
@@ -442,6 +454,11 @@ def _merge_taobao_api(detail: dict[str, Any], bodies: list[dict[str, Any]]) -> N
         detail["product_parameters"] = api["api_parameters"]
     if desc_images:
         detail["description_images"] = list(dict.fromkeys(desc_images + detail.get("description_images", [])))
+
+
+def _is_login_page(url: str) -> bool:
+    host = (urlparse(url).hostname or "").lower()
+    return host.startswith("login.") or host.startswith("passport.")
 
 
 def _validate_platform(platform: str) -> str:

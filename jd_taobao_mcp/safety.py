@@ -66,7 +66,7 @@ _VERIFICATION_RE = re.compile(
 _VERIFICATION_RE = re.compile(
     r"滑块|安全验证|异常访问|访问过于频繁|请完成验证|请先验证|"
     r"拖动下方滑块|拖动到最右边|验证失败|点击框体重试|"
-    r"captcha|人机验证|drag.*verify|verification failed",
+    r"验证码拦截|captcha|人机验证|drag.*verify|verification failed",
     re.I,
 )
 
