@@ -49,6 +49,7 @@ class Settings:
     proxy: str | None
     detail_min_interval_ms: int
     verification_cooldown_ms: int
+    hide_automation_flag: bool
 
     @classmethod
     def from_env(cls) -> "Settings":
@@ -105,6 +106,7 @@ class Settings:
             verification_cooldown_ms=_env_int(
                 "VERIFICATION_COOLDOWN_MS", 900_000, 0, 7_200_000
             ),
+            hide_automation_flag=_env_bool("HIDE_AUTOMATION_FLAG", True),
         )
 
 

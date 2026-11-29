@@ -220,6 +220,7 @@ codex mcp list
 | `SLOW_MO_MS` | `80` | Playwright 慢动作延迟 |
 | `MAX_PAGE_TEXT_CHARS` | `18000` | 页面文本摘要最大长度 |
 | `MAX_SEARCH_RESULTS` | `30` | 单次搜索最多返回数量 |
+| `HIDE_AUTOMATION_FLAG` | `true` | 启动 Chromium 时加 `--disable-blink-features=AutomationControlled`，使 `navigator.webdriver` 为 false；设为 `false` 恢复默认 |
 | `DETAIL_MIN_INTERVAL_MS` | `20000` | 两次打开商品详情页的最短间隔（另加 0–5 秒随机）；商品页比搜索页更容易触发风控 |
 | `VERIFICATION_COOLDOWN_MS` | `900000` | 商品页遇到登录/验证码后，暂停打开商品页的时长 |
 | `ALLOW_STATE_CHANGING_ACTIONS` | `false` | 是否允许购买、加购、关注等状态变更动作；不建议开启 |
@@ -228,7 +229,7 @@ codex mcp list
 ## 安全边界
 
 - 不绕过验证码、滑块、安全验证或平台风控。
-- 不注入反检测脚本，不伪造浏览器环境。
+- 不注入反检测脚本，不伪造浏览器指纹；默认仅通过 Chromium 启动参数关闭 `navigator.webdriver` 标记（`HIDE_AUTOMATION_FLAG`，可关闭）。注意这可能违反平台条款，风险由账号所有者承担。
 - 不读取或返回 Cookie 值，只在登录检查时返回 Cookie 名称。
 - 密码、验证码、支付密码、银行卡、身份证、OTP 等字段禁止自动输入。
 - 默认拒绝购买、加购、结算、支付、关注、收藏、删除和账户信息修改。

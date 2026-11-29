@@ -70,6 +70,9 @@ class BrowserController:
         if executable_path:
             launch_options.pop("channel", None)
             launch_options["executable_path"] = str(executable_path)
+        if self.settings.hide_automation_flag:
+            # Stops Chromium reporting navigator.webdriver=true. Opt out with HIDE_AUTOMATION_FLAG=false.
+            launch_options["args"] = ["--disable-blink-features=AutomationControlled"]
         if self.settings.proxy:
             launch_options["proxy"] = {"server": self.settings.proxy}
         try:
