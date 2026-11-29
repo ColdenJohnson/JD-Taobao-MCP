@@ -9,7 +9,8 @@
 - 打开京东、淘宝登录页，并复用独立浏览器资料目录中的登录状态。
 - 搜索京东或淘宝商品，返回标题、价格、店铺、评论文本、商品链接和图片。
 - 打开商品详情页，提取标题、价格、店铺、规格、图片、产品参数、好评、差评、Meta、JSON-LD 和页面文本摘要。
-- 淘宝/天猫详情页额外被动读取页面自身加载的 `mtop.taobao.pcdetail.data.get` 数据，返回 `skus`（每个 SKU 的选项、价格、库存、图片）、`sku_props`、`gallery_images`、`shop_type`（tmall/taobao）、`sales_text`、`description_images`。
+- 淘宝/天猫详情页（2025 新版）从页面可见文本中切出：`title`、`price`/`original_price`、`shop`、`shop_type`（tmall/taobao）、`shop_rating`、`shop_stats`、`sales_text`、`stock_text`、`review_count_text`、`reviews_text`、`qa_text`、`parameters_text`、`options_text`、`delivery_and_guarantees`；`page_text_excerpt` 仅保留商品区域（去掉含登录昵称的导航栏和页脚）。
+- `search_products` 默认只读搜索结果卡片（标题、价格、店铺、销量、图片、商品链接），只加载一个页面；需要详情时再对少量商品调用 `get_product_detail`。
 - 商品详情输出带硬约束：必须包含 `product_url`、`product_parameters`、`good_reviews`、`bad_reviews` 及对应 `status` 字段；`good_reviews` 最多 5 条，`bad_reviews` 最多 2 条。
 - 支持通用浏览器操作：打开 URL、页面快照、列出可交互元素、点击普通元素、普通输入、滚动、返回、截图。
 - 只允许访问 `*.jd.com`、`*.360buy.com`、`*.taobao.com`、`*.tmall.com`。

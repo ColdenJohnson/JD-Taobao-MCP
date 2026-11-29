@@ -10,12 +10,7 @@ from urllib.parse import quote, quote_plus, urlparse
 from .browser import BrowserController
 from .config import Settings, default_browser_path
 from .extractors import extract_jd_search, extract_product_detail, extract_taobao_search
-from .extractors.taobao_api import (
-    DETAIL_API_RE,
-    description_images_from_api,
-    parse_mtop_body,
-    parse_pcdetail,
-)
+from .extractors.taobao_text import parse_taobao_detail_text
 from .safety import page_requires_user_verification
 
 
@@ -153,28 +148,13 @@ class ShoppingBrowserService:
 
     async def _get_product_detail(self, url: str, platform: str) -> dict[str, Any]:
         browser = self._browser_for_platform(platform)
-        # Passively record the JSON the product page itself loads (SKUs, stock, params).
-        bodies: list[asyncio.Task] = []
-
-        def on_response(response: Any) -> None:
-            if DETAIL_API_RE.search(response.url):
-                bodies.append(asyncio.ensure_future(response.text()))
-
+        nav = {**await browser.navigate(url), "requested_url": url}
         async with browser.lock:
-            listen_page = await browser.get_page()
-        if platform == "taobao":
-            listen_page.on("response", on_response)
-        try:
-            nav = {**await browser.navigate(url), "requested_url": url}
-            async with browser.lock:
-                page = await browser.get_page()
-                return await self._finish_product_detail(page, platform, nav, bodies)
-        finally:
-            if platform == "taobao":
-                listen_page.remove_listener("response", on_response)
+            page = await browser.get_page()
+            return await self._finish_product_detail(page, platform, nav)
 
     async def _finish_product_detail(
-        self, page: Any, platform: str, nav: dict[str, Any], bodies: list[asyncio.Task]
+        self, page: Any, platform: str, nav: dict[str, Any]
     ) -> dict[str, Any]:
         if _is_login_page(page.url):
             return {
@@ -207,7 +187,7 @@ class ShoppingBrowserService:
         await self._prepare_product_detail_page(page, platform)
         detail = await extract_product_detail(page, platform)
         if platform == "taobao":
-            _merge_taobao_api(detail, await _gather_bodies(bodies))
+            _overlay_taobao_text_fields(detail)
         _apply_detail_output_contract(detail)
         detail.update(
             {
@@ -230,6 +210,8 @@ class ShoppingBrowserService:
         async with browser.lock:
             page = await browser.get_page()
             detail = await extract_product_detail(page, platform)
+        if platform == "taobao":
+            _overlay_taobao_text_fields(detail)
         _apply_detail_output_contract(detail)
         return {
             "success": True,
@@ -279,15 +261,6 @@ class ShoppingBrowserService:
                 "good_reviews_status",
                 "bad_reviews_status",
                 "detail_output_contract",
-                "item_id",
-                "shop_type",
-                "sales_text",
-                "sku_props",
-                "skus",
-                "gallery_images",
-                "description_text",
-                "description_images",
-                "detail_api_captured",
             ):
                 item[key] = detail.get(
                     key,
@@ -454,40 +427,24 @@ class ShoppingBrowserService:
             return {**nav, "url": page.url}
 
 
-async def _gather_bodies(tasks: list[asyncio.Task]) -> list[dict[str, Any]]:
-    results = await asyncio.gather(*tasks, return_exceptions=True)
-    return [body for r in results if isinstance(r, str) and (body := parse_mtop_body(r))]
-
-
-def _merge_taobao_api(detail: dict[str, Any], bodies: list[dict[str, Any]]) -> None:
-    """Overlay fields from the page's own detail API onto the DOM extraction."""
-    api: dict[str, Any] = {}
-    desc_images: list[str] = []
-    for body in bodies:
-        api_name = str(body.get("api") or "")
-        data = body.get("data") or {}
-        if "pcdetail" in api_name and data.get("item"):
-            api = parse_pcdetail(data, url=detail.get("url", ""))
-        elif "getdesc" in api_name:
-            desc_images.extend(description_images_from_api(data))
-    detail["detail_api_captured"] = bool(api)
-    if not api:
-        detail.setdefault("skus", [])
-        detail.setdefault("sku_props", [])
-        return
-    for key in ("title", "price", "price_text", "shop", "sales_text"):
-        if api.get(key) not in (None, ""):
-            detail[key] = api[key]
-    detail["item_id"] = api["item_id"]
-    detail["shop_type"] = api["shop_type"]
-    detail["sku_props"] = api["sku_props"]
-    detail["skus"] = api["skus"]
-    if api["gallery_images"]:
-        detail["gallery_images"] = api["gallery_images"]
-    if api["api_parameters"]:
-        detail["product_parameters"] = api["api_parameters"]
-    if desc_images:
-        detail["description_images"] = list(dict.fromkeys(desc_images + detail.get("description_images", [])))
+def _overlay_taobao_text_fields(detail: dict[str, Any]) -> None:
+    """Replace DOM-selector guesses (often wrong on the 2025 layout) with fields cut from page text."""
+    parsed = parse_taobao_detail_text(detail.get("page_text_excerpt", ""), detail.get("url", ""))
+    if "title" not in parsed:
+        return  # unrecognised layout: keep the generic extraction
+    page_text = parsed.pop("page_text", "")
+    if page_text:
+        detail["page_text_excerpt"] = page_text
+    if parsed.get("price") is not None:
+        label = parsed.get("price_label", "")
+        detail["price_text"] = f"{label}￥{parsed['price']:g}" + ("起" if parsed.get("price_is_from") else "")
+    detail.update(parsed)
+    if parsed.get("parameters_text"):
+        detail["product_parameters"] = [
+            {"name": "参数信息", "value": parsed["parameters_text"], "group": "淘宝参数信息"}
+        ]
+    detail.pop("specifications", None)
+    detail.pop("review_text", None)
 
 
 def _is_login_page(url: str) -> bool:
