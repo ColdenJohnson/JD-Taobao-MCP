@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+import sys
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -97,3 +98,31 @@ class Settings:
             ),
             proxy=proxy,
         )
+
+
+_BROWSER_CANDIDATES: dict[str, dict[str, tuple[str, ...]]] = {
+    "chrome": {
+        "win32": (
+            "C:/Program Files/Google/Chrome/Application/chrome.exe",
+            "C:/Program Files (x86)/Google/Chrome/Application/chrome.exe",
+        ),
+    },
+    "edge": {
+        "win32": (
+            "C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe",
+            "C:/Program Files/Microsoft/Edge/Application/msedge.exe",
+        ),
+    },
+}
+
+
+def default_browser_path(browser: str) -> Path | None:
+    """Windows: path of an installed Chrome/Edge executable.
+
+    Other platforms return None and use Playwright's bundled Chromium (on macOS, system
+    Chrome launched via Playwright kills the Taobao login tab; opt in with BROWSER_CHANNEL=chrome).
+    """
+    candidates = _BROWSER_CANDIDATES[browser].get(sys.platform, ())
+    paths = (Path(candidate).expanduser() for candidate in candidates)
+    return next((path for path in paths if path.exists()), None)
+

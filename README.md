@@ -9,6 +9,7 @@
 - 打开京东、淘宝登录页，并复用独立浏览器资料目录中的登录状态。
 - 搜索京东或淘宝商品，返回标题、价格、店铺、评论文本、商品链接和图片。
 - 打开商品详情页，提取标题、价格、店铺、规格、图片、产品参数、好评、差评、Meta、JSON-LD 和页面文本摘要。
+- 淘宝/天猫详情页额外被动读取页面自身加载的 `mtop.taobao.pcdetail.data.get` 数据，返回 `skus`（每个 SKU 的选项、价格、库存、图片）、`sku_props`、`gallery_images`、`shop_type`（tmall/taobao）、`sales_text`、`description_images`。
 - 商品详情输出带硬约束：必须包含 `product_url`、`product_parameters`、`good_reviews`、`bad_reviews` 及对应 `status` 字段；`good_reviews` 最多 5 条，`bad_reviews` 最多 2 条。
 - 支持通用浏览器操作：打开 URL、页面快照、列出可交互元素、点击普通元素、普通输入、滚动、返回、截图。
 - 只允许访问 `*.jd.com`、`*.360buy.com`、`*.taobao.com`、`*.tmall.com`。
@@ -25,9 +26,11 @@ JD-Taobao-MCP/
 │  └─ extractors/                  京东/淘宝页面提取器
 ├─ config_examples/
 │  ├─ codex-config.toml            Codex 配置示例
-│  └─ mcp-client.json              Cursor、Claude Desktop 等配置示例
+│  ├─ mcp-client.json              Cursor、Claude Desktop 等配置示例（Windows）
+│  └─ claude-desktop-mac.json      Claude Desktop 配置示例（macOS）
 ├─ scripts/
 │  ├─ install_windows.ps1          Windows 安装脚本
+│  ├─ install_mac.sh               macOS 安装脚本
 │  └─ start_windows.bat            Windows 启动脚本
 ├─ .env.example                    环境变量示例
 ├─ pyproject.toml                  Python 包配置
@@ -76,6 +79,22 @@ copy .env.example .env
 ```
 
 如果服务进入等待状态，没有立即退出，说明 MCP stdio 服务可以被客户端拉起。按 `Ctrl+C` 退出。
+
+## macOS 安装（Apple Silicon / Intel）
+
+要求：Python 3.11–3.13（推荐 3.12；Playwright 尚不支持更新的 3.14/3.15）。没有的话 `brew install python@3.12`，或装了 `uv` 时脚本会自动下载 3.12。
+
+```bash
+git clone https://github.com/HaonanYu123/JD-Taobao-MCP.git ~/mcp/JD-Taobao-MCP
+cd ~/mcp/JD-Taobao-MCP
+./scripts/install_mac.sh
+```
+
+脚本会创建 `.venv`、执行 `pip install -e .`、把 Playwright Chromium 安装到 `.ms-playwright`，并在首次运行时复制 `.env`。
+
+macOS 默认使用 Playwright 自带的 Chromium。经测试，Playwright 驱动的系统 Chrome（`BROWSER_CHANNEL=chrome`）会在淘宝登录页约 6 秒后自行关闭标签页，所以不再默认使用；如需尝试可在 `.env` 中设置 `BROWSER_CHANNEL=chrome`。
+
+Claude Desktop：编辑 `~/Library/Application Support/Claude/claude_desktop_config.json`，参考 `config_examples/claude-desktop-mac.json`，把 `<PROJECT_DIR>` 换成绝对路径（如 `/Users/you/mcp/JD-Taobao-MCP`），保持 `ALLOW_STATE_CHANGING_ACTIONS` 为 `"false"`，然后完全退出并重启 Claude Desktop。
 
 ## Codex 配置
 

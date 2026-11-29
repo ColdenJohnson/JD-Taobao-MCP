@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import asyncio
 from datetime import datetime
-from pathlib import Path
 from typing import Any
 
 from playwright.async_api import (
@@ -14,7 +13,7 @@ from playwright.async_api import (
     async_playwright,
 )
 
-from .config import Settings
+from .config import Settings, default_browser_path
 from .safety import (
     ElementSafetyMetadata,
     SafetyError,
@@ -67,7 +66,7 @@ class BrowserController:
         }
         if self.settings.browser_channel:
             launch_options["channel"] = self.settings.browser_channel
-        executable_path = self.settings.browser_executable_path or _default_edge_path()
+        executable_path = self.settings.browser_executable_path or default_browser_path("edge")
         if executable_path:
             launch_options.pop("channel", None)
             launch_options["executable_path"] = str(executable_path)
@@ -474,10 +473,3 @@ class BrowserController:
 def _escape_css_value(value: str) -> str:
     return value.replace("\\", "\\\\").replace('"', '\\"')
 
-
-def _default_edge_path() -> Path | None:
-    candidates = (
-        Path("C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe"),
-        Path("C:/Program Files/Microsoft/Edge/Application/msedge.exe"),
-    )
-    return next((path for path in candidates if path.exists()), None)

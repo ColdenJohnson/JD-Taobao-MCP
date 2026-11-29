@@ -1,0 +1,16 @@
+{
+  "mcpServers": {
+    "jd-taobao-browser": {
+      "command": "<PROJECT_DIR>/.venv/bin/python",
+      "args": ["<PROJECT_DIR>/server.py"],
+      "env": {
+        "PLAYWRIGHT_HEADLESS": "false",
+        "ALLOW_STATE_CHANGING_ACTIONS": "false",
+        "PLAYWRIGHT_BROWSERS_PATH": "<PROJECT_DIR>/.ms-playwright",
+        "BROWSER_PROFILE_DIR": "~/.jd-taobao-browser-mcp/browser-profile",
+        "ARTIFACTS_DIR": "~/.jd-taobao-browser-mcp/artifacts",
+        "TAOBAO_SEARCH_MODE": "mobile"
+      }
+    }
+  }
+}
