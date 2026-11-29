@@ -1,13 +1,19 @@
 from __future__ import annotations
 
 from dataclasses import replace
-from pathlib import Path
+import asyncio
 from typing import Any
 from urllib.parse import quote, quote_plus, urlparse
 
 from .browser import BrowserController
-from .config import Settings
+from .config import Settings, default_browser_path
 from .extractors import extract_jd_search, extract_product_detail, extract_taobao_search
+from .extractors.taobao_api import (
+    DETAIL_API_RE,
+    description_images_from_api,
+    parse_mtop_body,
+    parse_pcdetail,
+)
 from .safety import page_requires_user_verification
 
 
@@ -113,27 +119,49 @@ class ShoppingBrowserService:
     async def get_product_detail(self, url: str) -> dict[str, Any]:
         platform = platform_from_url(url)
         browser = self._browser_for_platform(platform)
-        nav = await browser.navigate(url)
+        # Passively record the JSON the product page itself loads (SKUs, stock, params).
+        bodies: list[asyncio.Task] = []
+
+        def on_response(response: Any) -> None:
+            if DETAIL_API_RE.search(response.url):
+                bodies.append(asyncio.ensure_future(response.text()))
+
         async with browser.lock:
-            page = await browser.get_page()
-            body_text = ""
-            if await page.locator("body").count():
-                body_text = await page.locator("body").inner_text(timeout=5_000)
-            requires_verification = page_requires_user_verification(body_text, page.url)
-            if requires_verification and not _page_has_product_content(body_text):
-                return {
-                    "success": False,
-                    "platform": platform,
-                    "url": page.url,
-                    "product_url": page.url,
-                    "requires_user_verification": True,
-                    "message": "Product page requires manual verification in the visible browser.",
-                    **_empty_detail_contract_fields(
-                        "requires_user_verification", product_url=page.url
-                    ),
-                }
-            await self._prepare_product_detail_page(page, platform)
-            detail = await extract_product_detail(page, platform)
+            listen_page = await browser.get_page()
+        if platform == "taobao":
+            listen_page.on("response", on_response)
+        try:
+            nav = await browser.navigate(url)
+            async with browser.lock:
+                page = await browser.get_page()
+                return await self._finish_product_detail(page, platform, nav, bodies)
+        finally:
+            if platform == "taobao":
+                listen_page.remove_listener("response", on_response)
+
+    async def _finish_product_detail(
+        self, page: Any, platform: str, nav: dict[str, Any], bodies: list[asyncio.Task]
+    ) -> dict[str, Any]:
+        body_text = ""
+        if await page.locator("body").count():
+            body_text = await page.locator("body").inner_text(timeout=5_000)
+        requires_verification = page_requires_user_verification(body_text, page.url)
+        if requires_verification and not _page_has_product_content(body_text):
+            return {
+                "success": False,
+                "platform": platform,
+                "url": page.url,
+                "product_url": page.url,
+                "requires_user_verification": True,
+                "message": "Product page requires manual verification in the visible browser.",
+                **_empty_detail_contract_fields(
+                    "requires_user_verification", product_url=page.url
+                ),
+            }
+        await self._prepare_product_detail_page(page, platform)
+        detail = await extract_product_detail(page, platform)
+        if platform == "taobao":
+            _merge_taobao_api(detail, await _gather_bodies(bodies))
         _apply_detail_output_contract(detail)
         detail.update(
             {
@@ -205,6 +233,15 @@ class ShoppingBrowserService:
                 "good_reviews_status",
                 "bad_reviews_status",
                 "detail_output_contract",
+                "item_id",
+                "shop_type",
+                "sales_text",
+                "sku_props",
+                "skus",
+                "gallery_images",
+                "description_text",
+                "description_images",
+                "detail_api_captured",
             ):
                 item[key] = detail.get(
                     key,
@@ -292,7 +329,7 @@ class ShoppingBrowserService:
         if platform == "taobao":
             executable_path = (
                 self.settings.taobao_browser_executable_path
-                or _default_chrome_path()
+                or default_browser_path("chrome")
                 or self.settings.browser_executable_path
             )
             return replace(
@@ -371,6 +408,42 @@ class ShoppingBrowserService:
             return {**nav, "url": page.url}
 
 
+async def _gather_bodies(tasks: list[asyncio.Task]) -> list[dict[str, Any]]:
+    results = await asyncio.gather(*tasks, return_exceptions=True)
+    return [body for r in results if isinstance(r, str) and (body := parse_mtop_body(r))]
+
+
+def _merge_taobao_api(detail: dict[str, Any], bodies: list[dict[str, Any]]) -> None:
+    """Overlay fields from the page's own detail API onto the DOM extraction."""
+    api: dict[str, Any] = {}
+    desc_images: list[str] = []
+    for body in bodies:
+        api_name = str(body.get("api") or "")
+        data = body.get("data") or {}
+        if "pcdetail" in api_name and data.get("item"):
+            api = parse_pcdetail(data, url=detail.get("url", ""))
+        elif "getdesc" in api_name:
+            desc_images.extend(description_images_from_api(data))
+    detail["detail_api_captured"] = bool(api)
+    if not api:
+        detail.setdefault("skus", [])
+        detail.setdefault("sku_props", [])
+        return
+    for key in ("title", "price", "price_text", "shop", "sales_text"):
+        if api.get(key) not in (None, ""):
+            detail[key] = api[key]
+    detail["item_id"] = api["item_id"]
+    detail["shop_type"] = api["shop_type"]
+    detail["sku_props"] = api["sku_props"]
+    detail["skus"] = api["skus"]
+    if api["gallery_images"]:
+        detail["gallery_images"] = api["gallery_images"]
+    if api["api_parameters"]:
+        detail["product_parameters"] = api["api_parameters"]
+    if desc_images:
+        detail["description_images"] = list(dict.fromkeys(desc_images + detail.get("description_images", [])))
+
+
 def _validate_platform(platform: str) -> str:
     normalized = platform.strip().lower()
     if normalized not in {"jd", "taobao"}:
@@ -390,14 +463,6 @@ def platform_from_url(url: str) -> str:
     ):
         return "taobao"
     raise ValueError("URL must belong to JD, Taobao, or Tmall")
-
-
-def _default_chrome_path() -> Path | None:
-    candidates = (
-        Path("C:/Program Files/Google/Chrome/Application/chrome.exe"),
-        Path("C:/Program Files (x86)/Google/Chrome/Application/chrome.exe"),
-    )
-    return next((path for path in candidates if path.exists()), None)
 
 
 def _price_matches(

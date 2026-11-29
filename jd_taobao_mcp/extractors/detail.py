@@ -197,8 +197,19 @@ async def extract_product_detail(page: Page, platform: str) -> dict[str, Any]:
             if (src && (w >= 200 || h >= 200)) images.push(src);
             if (images.length >= 30) break;
           }
+          const descRoot = document.querySelector(
+            '#description, .desc-root, [class*="descV8"], [class*="desc-root"], [id*="description" i], #J_DivItemDesc, .ssr-detail-desc'
+          );
+          const descriptionImages = [];
+          for (const img of descRoot ? descRoot.querySelectorAll('img') : []) {
+            const src = img.getAttribute('data-src') || img.getAttribute('data-ks-lazyload') || img.src;
+            if (src && !src.startsWith('data:') && !descriptionImages.includes(src)) descriptionImages.push(src);
+            if (descriptionImages.length >= 80) break;
+          }
           const bodyText = document.body?.innerText || '';
           return {
+            description_text: clean(descRoot?.innerText || '', 4000),
+            description_images: descriptionImages,
             title: firstText(selectors.title),
             price_text: firstText(selectors.price),
             shop: firstText(selectors.shop),
@@ -307,6 +318,10 @@ async def extract_product_detail(page: Page, platform: str) -> dict[str, Any]:
         "high_praise_reviews": high_praise_reviews,
         "high_dissatisfied_reviews": high_dissatisfied_reviews,
         "images": normalized_images,
+        "description_text": compact_text(raw.get("description_text"), 4000),
+        "description_images": [
+            url for url in (normalize_url(page.url, u) for u in raw.get("description_images", [])) if url
+        ],
         "page_text_excerpt": compact_text(raw.get("body_text"), 10_000),
         "json_ld_product": _limit_json_value(json_product),
     }
